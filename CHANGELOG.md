@@ -13,6 +13,11 @@ load the configs of past releases, to keep it that way.
 
 ## [Unreleased]
 
+### Added
+
+- **A GPU meter:** `icon = "gpu"` is a live graph and percentage like the CPU's, of how much of the time Intel graphics are
+  awake. It needs the `i915` driver, and no extra rights. AMD graphics (in the 15-inch models) aren't measured.
+
 ### Changed
 
 - **The volume slider moves from the current volume.** Touching it changes nothing; drag right for louder and left for softer,

@@ -1618,6 +1618,12 @@ fn check_extras(machine: &mut Machine, config: &Config) -> Vec<Finding> {
                         .tell("sudo modprobe applesmc")
                 }
             }
+            ExtraIcon::Gpu => match meters::find_gpu() {
+                Some(path) => good(format!("gpu: {}", path.display())),
+                None => problem(
+                    "gpu: no Intel graphics found (the i915 driver), so the meter stays empty",
+                ),
+            },
             ExtraIcon::Battery => match &battery {
                 Some(name) => good(format!("battery: {name}")),
                 None => note("battery: none found in /sys/class/power_supply"),
