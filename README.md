@@ -101,6 +101,9 @@ questions, and exits 1 if something's wrong.
 
 Next: [make it yours](#make-it-yours). To do these steps yourself, see [Install by hand](#install-by-hand).
 
+The bar starts when you log in. To have it at the login screen too, see
+[`contrib/login-screen`](contrib/login-screen/README.md).
+
 If fnstrip can't start or exits, T1Bridge's launcher falls back to its built-in renderer; see
 [If fnstrip stops](#if-fnstrip-stops).
 

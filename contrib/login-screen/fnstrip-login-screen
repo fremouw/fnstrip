@@ -1,0 +1,116 @@
+#!/bin/sh
+# Shows fnstrip on the Touch Bar at the login screen, before anyone has logged in.
+#
+# T1Bridge's hardware service takes a renderer only from the user whose graphical session is on
+# screen, in the t1bridge group, and never root. At the login screen that user is the display
+# manager's own (GDM makes one up at each boot). So this runs as root, waits for a login screen,
+# and runs fnstrip as its user, with that group. When you log in, it stops it, and yours takes over.
+#
+# Started by fnstrip-login-screen.service. Log: journalctl -u fnstrip-login-screen
+set -u
+
+program=${FNSTRIP:-/usr/local/bin/fnstrip}
+config_home=${FNSTRIP_CONFIG_HOME:-/etc/fnstrip-login-screen}
+runtime=${RUNTIME_DIRECTORY:-/run/fnstrip-login-screen}
+group=t1bridge
+config=$config_home/fnstrip/config.toml
+
+renderer=     # its process, while there is one
+shown_for=    # the session and user it's for
+refused=      # the session and user it can't start for, to say so once
+
+say() { echo "fnstrip-login-screen: $*" >&2; }
+
+# "SESSION UID" if what's on screen is a graphical login screen; else nothing.
+login_screen() {
+  session=$(loginctl show-seat seat0 --property=ActiveSession --value 2>/dev/null)
+  [ -n "$session" ] || return 0
+  loginctl show-session "$session" --property=Class --property=Type --property=User \
+    --property=Remote 2>/dev/null | {
+    class= type= user= remote=
+    while IFS='=' read -r key value; do
+      case $key in
+      Class) class=$value ;;
+      Type) type=$value ;;
+      User) user=$value ;;
+      Remote) remote=$value ;;
+      esac
+    done
+    case $user in '' | 0 | *[!0-9]*) return 0 ;; esac
+    case $class/$type/$remote in
+    greeter/wayland/no | greeter/x11/no) echo "$session $user" ;;
+    esac
+  }
+}
+
+# Whether the renderer still runs (one that exited but wasn't waited for doesn't count).
+running() {
+  [ -n "$renderer" ] && grep -qs '^State:[[:space:]]*[^ZX[:space:]]' "/proc/$renderer/status"
+}
+
+# as UID COMMAND...: with no rights but the user's and the group's, and a clean environment.
+as() {
+  uid=$1
+  shift
+  exec setpriv --reuid "$uid" --regid "$group" --groups "$group" \
+    --bounding-set=-all --inh-caps=-all --no-new-privs \
+    env -i PATH=/usr/local/bin:/usr/bin:/bin LANG="${LANG:-C.UTF-8}" \
+    ${LC_TIME:+LC_TIME="$LC_TIME"} HOME="$runtime/$uid" XDG_RUNTIME_DIR="$runtime/$uid" \
+    XDG_CONFIG_HOME="$config_home" "$@"
+}
+
+start() {
+  uid=${1#* }
+  if [ ! -x "$program" ]; then
+    problem="$program isn't there, or can't be run"
+  # Without this file fnstrip would show its default buttons, which run commands.
+  elif ! (as "$uid" test -r "$config") 2>/dev/null; then
+    problem="the login screen's user can't read $config"
+  elif [ ! -d "$runtime/$uid" ] &&
+    ! { mkdir -m 0700 "$runtime/$uid" && chown "$uid" "$runtime/$uid"; }; then
+    problem="can't make $runtime/$uid"
+  else
+    problem=
+  fi
+  if [ -n "$problem" ]; then
+    [ "$refused" = "$1" ] || say "$problem; not showing fnstrip"
+    refused=$1
+    return
+  fi
+  refused=
+  (as "$uid" "$program" --render) </dev/null &
+  renderer=$!
+  shown_for=$1
+  say "login screen (user $uid): started fnstrip"
+}
+
+stop() {
+  [ -n "$renderer" ] || return 0
+  kill "$renderer" 2>/dev/null
+  wait "$renderer" 2>/dev/null
+  renderer=
+  shown_for=
+}
+
+while :; do
+  # Listening before looking, so a change in between isn't missed. The timeout is for one that is
+  # anyway, and to start fnstrip again if it exited.
+  busctl --system --timeout=15 wait org.freedesktop.login1 /org/freedesktop/login1/seat/seat0 \
+    org.freedesktop.DBus.Properties PropertiesChanged >/dev/null 2>&1 &
+  change=$!
+
+  now=$(login_screen)
+  if [ -n "$renderer" ] && [ "$now" != "$shown_for" ]; then
+    say "the login screen is gone: stopping fnstrip"
+    stop
+  elif [ -n "$renderer" ] && ! running; then
+    say "fnstrip exited"
+    stop
+  fi
+  if [ -n "$now" ] && [ -z "$renderer" ]; then
+    start "$now"
+  fi
+
+  # An older busctl has no `wait`, and then this looks every 2 seconds.
+  wait "$change" || sleep 2
+done

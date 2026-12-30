@@ -1,0 +1,35 @@
+# fnstrip on the Touch Bar at the login screen (see README.md).
+# Install to /etc/systemd/system/fnstrip-login-screen.service.
+[Unit]
+Description=fnstrip on the Touch Bar at the login screen
+After=systemd-logind.service t1-touchbar-hw.service
+
+[Service]
+# The clock's language.
+EnvironmentFile=-/etc/locale.conf
+ExecStart=/usr/local/bin/fnstrip-login-screen
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=fnstrip-login-screen
+RuntimeDirectoryMode=0755
+
+# Root only to become the login screen's user; fnstrip itself gets none of these.
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_KILL CAP_CHOWN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=graphical.target

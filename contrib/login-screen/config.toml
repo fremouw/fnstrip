@@ -1,0 +1,23 @@
+# fnstrip's config for the login screen only. Yours, in ~/.config/fnstrip, isn't used there.
+# Install to /etc/fnstrip-login-screen/fnstrip/config.toml (see README.md).
+#
+# Anyone at the computer can use this bar. So it's always locked, and has no buttons that run
+# commands: leave out [[button]] (or [[extras]], its older name) and a rows/ folder.
+
+# Always locked: a command that always succeeds. (Not "true": that means "auto" here.)
+locked_status = "exit 0"
+
+# The clock, in the format of the `date` command.
+locked_clock = "%H:%M"
+
+# − and + instead of sliders: T1Bridge sets those levels. The sliders ask logind for the caller's
+# own session, which a system service doesn't have.
+display_brightness = "buttons"
+keyboard_brightness = "buttons"
+
+# Your own fnstrip plays it when you log in.
+startup_animation = "off"
+
+# There's no desktop here to tell.
+touch_activity = "off"
+screensaver = "off"
