@@ -18,6 +18,12 @@ t1-touchbar-hw = { git = "https://github.com/standardagents/t1bridge", tag = "v0
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 t1-platform = { git = "https://github.com/standardagents/t1bridge", tag = "v0.1.12", default-features = false, features = ["seqpacket-test-support"] }
 
+# Holding keys down needs protocol 1.2, which no T1Bridge release has yet: build with the copy
+# beside this folder. Once one does, name it above, and take this out.
+[patch."https://github.com/standardagents/t1bridge"]
+t1-platform = { path = "../t1bridge/crates/t1-platform" }
+t1-touchbar-hw = { path = "../t1bridge/crates/t1-touchbar-hw" }
+
 # Same standard as upstream.
 [lints.rust]
 unsafe_code = "forbid"
