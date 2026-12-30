@@ -91,7 +91,8 @@ If everything is `ready` and the bar is still dark, shut the Mac down fully and 
 
 T1Bridge lights the bar only for a graphical session, so it's dark in a text console
 ([issue 83](https://github.com/standardagents/t1bridge/issues/83)). On recent GNOME login screens it's dark until
-you log in ([issue 63](https://github.com/standardagents/t1bridge/issues/63)).
+you log in ([issue 63](https://github.com/standardagents/t1bridge/issues/63)); [`contrib/login-screen`](contrib/login-screen/README.md)
+shows fnstrip there.
 
 ## The bar is frozen after logging in again
 
