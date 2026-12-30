@@ -1450,6 +1450,7 @@ impl RendererSession {
         if was_pressed && !frame.fn_pressed {
             self.note_other_input(Duration::from_nanos(frame.monotonic_ns));
         }
+        self.input.volume = self.levels.volume;
         let mut outcome = self.input.ingest_at(&frame, self.overlay_state, self.now)?;
         if outcome.cancel_touch_id && self.locked {
             outcome.cancel_touch_id = false;
@@ -3399,20 +3400,59 @@ struct InputInterpreter {
     repeat: Option<RepeatState>,
     suppress_tap: Option<StockAction>,
     slider: Option<SliderTouch>,
+    /// The volume as shown, which a touch on its slider starts from.
+    volume: Option<u8>,
+    /// How far a finger moves (display pixels) before it's a drag.
+    drag_distance: f64,
     keys: FingerKeys,
     /// Only the locked bar shows (and the F-keys while Fn is held).
     locked: bool,
 }
 
 /// A touch on a level slider (controls row): it sets the level under the finger until
-/// released; on the volume slider's icon it is a mute button instead.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// released, or for the volume, moves it from where it was. On the volume slider's icon it is
+/// a mute button instead.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct SliderTouch {
     kind: SliderKind,
     /// Started on the volume icon, and still on it.
     on_icon: bool,
-    /// The last level sent.
+    /// The last level sent, or the volume the touch started from.
     level: Option<u8>,
+    /// Only the volume's, and only if it's known.
+    slide: Option<VolumeSlide>,
+}
+
+/// Moves the volume as far as the finger moves, wherever on the slider it landed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct VolumeSlide {
+    /// Where the finger was last, or until it drags, where it landed.
+    x: f64,
+    /// The volume in percent, unrounded so that slow drags add up.
+    volume: f64,
+    dragging: bool,
+}
+
+impl VolumeSlide {
+    /// The volume with the finger now at `x`; `None` until it drags, so that a touch alone
+    /// (and a finger that isn't quite still) changes nothing.
+    fn move_to(&mut self, x: f64, stock: StockBar, drag_distance: f64) -> Option<u8> {
+        if !self.dragging {
+            if (x - self.x).abs() >= drag_distance {
+                // From here on, so that it doesn't start with a jump.
+                self.dragging = true;
+                self.x = x;
+            }
+            return None;
+        }
+        let travel = stock.slider_travel(SliderKind::Volume, x - self.x);
+        self.x = x;
+        // Clamped at every move: past an end, turning back works at once.
+        self.volume = (self.volume + travel).clamp(0.0, 100.0);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let level = self.volume.round() as u8;
+        Some(level)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3439,6 +3479,8 @@ impl InputInterpreter {
             repeat: None,
             suppress_tap: None,
             slider: None,
+            volume: None,
+            drag_distance,
             keys: FingerKeys::default(),
             locked: false,
         })
@@ -3471,21 +3513,35 @@ impl InputInterpreter {
                     return None;
                 }
                 let (kind, spot) = self.stock.slider_at(*contact)?;
+                let volume = self.volume.filter(|_| kind == SliderKind::Volume);
                 self.slider = Some(SliderTouch {
                     kind,
                     on_icon: spot == SliderSpot::Icon,
-                    level: None,
+                    level: volume,
+                    slide: volume.map(|volume| VolumeSlide {
+                        x: contact.x(),
+                        volume: f64::from(volume),
+                        dragging: false,
+                    }),
                 });
                 match spot {
                     SliderSpot::Icon => None,
+                    SliderSpot::Level(_) if kind == SliderKind::Volume => None,
                     SliderSpot::Level(level) => Some(level),
                 }
             }
             (Some(touch), Some(contact)) if touch.on_icon => {
                 touch.on_icon =
                     self.stock.slider_at(*contact) == Some((touch.kind, SliderSpot::Icon));
+                if let Some(slide) = touch.slide.as_mut() {
+                    slide.x = contact.x();
+                }
                 None
             }
+            (Some(touch), Some(contact)) if touch.kind == SliderKind::Volume => touch
+                .slide
+                .as_mut()
+                .and_then(|slide| slide.move_to(contact.x(), self.stock, self.drag_distance)),
             (Some(touch), Some(contact)) => {
                 Some(self.stock.slider_level_at(touch.kind, contact.x()))
             }
@@ -6108,7 +6164,7 @@ mod tests {
     }
 
     #[test]
-    fn sliders_set_the_level_under_the_finger_and_the_volume_icon_mutes() {
+    fn sliders_follow_the_finger_and_the_volume_icon_mutes() {
         let dimensions = DisplayDimensions::new(2_170, 60).unwrap();
         let all = StockCapabilities::DISPLAY_BRIGHTNESS
             | StockCapabilities::KEYBOARD_BACKLIGHT
@@ -6126,26 +6182,57 @@ mod tests {
                 .actions
         };
         let level = |kind, level| vec![StockAction::SetLevel(kind, level)];
-        // Volume plate 1608..2170: the touch sets the level, dragging follows, past the
-        // end clamps; release does nothing more.
+        // Volume plate 1608..2170, 562 wide: a touch alone keeps the level, wherever it is, and
+        // so does a finger that isn't quite still.
+        interpreter.volume = Some(30);
+        assert_eq!(at(&mut interpreter, Some(1_889)), []);
+        assert_eq!(at(&mut interpreter, Some(1_895)), []);
+        assert_eq!(at(&mut interpreter, None), []);
+        // A drag moves it from there, as far as the finger moves.
+        assert_eq!(at(&mut interpreter, Some(1_800)), []);
+        assert_eq!(at(&mut interpreter, Some(1_815)), []);
         assert_eq!(
-            at(&mut interpreter, Some(1_608 + 281)),
-            level(SliderKind::Volume, 50)
+            at(&mut interpreter, Some(1_815 + 281)),
+            level(SliderKind::Volume, 80)
         );
         assert_eq!(
-            at(&mut interpreter, Some(1_608 + 562 / 4)),
-            level(SliderKind::Volume, 25)
+            at(&mut interpreter, Some(1_815)),
+            level(SliderKind::Volume, 30)
         );
+        // Past the end it clamps, and turning back works at once.
         assert_eq!(
             at(&mut interpreter, Some(100)),
             level(SliderKind::Volume, 0)
         );
+        assert_eq!(
+            at(&mut interpreter, Some(156)),
+            level(SliderKind::Volume, 10)
+        );
         assert_eq!(at(&mut interpreter, None), []);
+        // Slow drags add up: a pixel is less than a percent.
+        assert_eq!(at(&mut interpreter, Some(1_800)), []);
+        let slow = (1_815..=1_871)
+            .flat_map(|x| at(&mut interpreter, Some(x)))
+            .last();
+        assert_eq!(slow, Some(StockAction::SetLevel(SliderKind::Volume, 40)));
+        assert_eq!(at(&mut interpreter, None), []);
+        // Not known: nothing to move from.
+        interpreter.volume = None;
+        assert_eq!(at(&mut interpreter, Some(1_800)), []);
+        assert_eq!(at(&mut interpreter, Some(1_900)), []);
+        assert_eq!(at(&mut interpreter, Some(2_000)), []);
+        assert_eq!(at(&mut interpreter, None), []);
+        interpreter.volume = Some(30);
         // The speaker icon is a mute button (only if released on it).
         assert_eq!(at(&mut interpreter, Some(1_620)), []);
         assert_eq!(at(&mut interpreter, None), [StockAction::ToggleMute]);
         assert_eq!(at(&mut interpreter, Some(1_620)), []);
         assert_eq!(at(&mut interpreter, Some(1_900)), []);
+        assert_eq!(at(&mut interpreter, Some(1_915)), []);
+        assert_eq!(
+            at(&mut interpreter, Some(1_971)),
+            level(SliderKind::Volume, 40)
+        );
         assert_eq!(at(&mut interpreter, None), []);
         // Display brightness 194..566 and keyboard 602..974.
         assert_eq!(

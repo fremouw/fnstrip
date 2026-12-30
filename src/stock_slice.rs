@@ -929,6 +929,18 @@ impl StockBar {
         level
     }
 
+    /// How far (percent, negative to the left) a finger moving `distance` display pixels
+    /// moves slider `kind`: its whole plate is 100.
+    #[must_use]
+    pub fn slider_travel(self, kind: SliderKind, distance: f64) -> f64 {
+        self.normal_controls()
+            .into_iter()
+            .find(|item| control_slider(item.control) == Some(kind))
+            .map_or(0.0, |item| {
+                distance / f64::from(item.bounds.width.max(1)) * 100.0
+            })
+    }
+
     fn render_function_row(
         self,
         frame: &mut Xrgb8888Frame<'_>,
