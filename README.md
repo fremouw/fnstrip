@@ -37,7 +37,7 @@ see [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) from the Asahi Linux proj
 - **F-keys:** Esc and F1-F12 while Fn is held (or swap the rows with `default_row`). Hold it by itself for a
   second, and they stay until you tap Fn.
 - **Extras row:** double-tap Fn; it stays until you tap Fn. Esc, your own toggle
-  buttons, and live CPU, memory, disk and network graphs, CPU temperature, fan speeds
+  buttons, and live CPU, GPU (Intel), memory, disk and network graphs, CPU temperature, fan speeds
   and a battery gauge (with a bolt while on power, and the time to empty or full). A lit mic button shows a spectrum,
   a lit camera button its picture, and a lit VPN button its traffic. Custom buttons show your
   own values as text and bars, from a file or a command (such as Claude Code's usage limits).
@@ -208,7 +208,7 @@ monitor, say). `side = "left"` or `"right"` moves any button to the other end of
 `at_login` is a command to run once after each login, such as one that turns the mic on.
 
 The meters find their sensors rather than assuming paths: CPU, memory, disk and network from
-the kernel, temperature from `coretemp`, fans from `applesmc`, the battery from the standard
+the kernel, temperature from `coretemp`, fans from `applesmc`, the GPU from `i915` (Intel only: the share of time it's awake), the battery from the standard
 power-supply interface. A meter whose driver isn't loaded stays empty and says so in the log.
 
 To see a config before using it, `fnstrip --preview [config.toml]` draws its rows into

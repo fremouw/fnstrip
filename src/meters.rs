@@ -1,11 +1,12 @@
 //! System meters for the extras row: CPU, memory, disk and network (and the VPN's
 //! traffic), sampled from `/proc` and drawn as a scrolling two-tone graph under the icon,
-//! the battery's charge (from `/sys/class/power_supply`) and the CPU package temperature
-//! and fan speeds (both from `/sys/class/hwmon`).
+//! the battery's charge (from `/sys/class/power_supply`), the CPU package temperature
+//! and fan speeds (both from `/sys/class/hwmon`), and how busy Intel graphics are (from
+//! `/sys/class/drm`).
 //!
 //! Each sample has two parts, stacked: CPU user + system time, memory in use + page cache,
 //! disk read + write, network received + sent. The battery has one: its charge, so its
-//! plate fills like a gauge, coloured by power state. The temperature has its part up to
+//! plate fills like a gauge, coloured by power state. The GPU has one too: the time it was awake. The temperature has its part up to
 //! [`HOT_BELOW_CRITICAL`] under the critical limit, and the part above it (red). CPU and memory are fractions of the whole;
 //! rates are scaled to the peak of the shown history (with a floor so idle noise stays
 //! low), and the scale eases back down when a peak scrolls off.
@@ -64,6 +65,9 @@ const SKIPPED_NET_DRIVERS: [&str; 1] = ["apple_t1_ncm"];
 const FAN_DRIVERS: [&str; 1] = ["applesmc"];
 /// The fan graph's bottom, as a fraction of the lowest fan minimum.
 const FAN_FLOOR: f64 = 0.9;
+/// How long an Intel GPU has slept (RC6), in ms, under its card in `/sys/class/drm`: by its
+/// `i915` driver, and by older ones.
+const GPU_SLEEP: [&str; 2] = ["gt/gt0/rc6_residency_ms", "power/rc6_residency_ms"];
 /// Fan line thickness in pixels.
 const FAN_LINE: usize = 2;
 
@@ -76,6 +80,7 @@ enum Kind {
     Battery,
     Temperature,
     Fan,
+    Gpu,
 }
 
 /// Graph colours as XRGB8888 bytes (B, G, R, X): background, lower part, upper part.
@@ -97,6 +102,7 @@ impl Kind {
             // Right fan (lower), left fan (upper).
             (Self::Fan, _) => [bgrx(14, 34, 50), bgrx(80, 180, 240), bgrx(160, 125, 245)],
             (Self::Temperature, _) => [bgrx(48, 26, 14), bgrx(240, 150, 60), bgrx(240, 60, 50)],
+            (Self::Gpu, _) => [bgrx(52, 18, 36), bgrx(240, 100, 165), bgrx(240, 100, 165)],
             // Discharging; see `Battery::palette` for the other states.
             (Self::Battery, _) => [bgrx(30, 33, 38), bgrx(125, 133, 146), bgrx(125, 133, 146)],
         })
@@ -154,7 +160,9 @@ pub struct Meter {
     sensor: Option<(PathBuf, f64)>,
     /// Fan: up to two fans (first, second), found at the first sample.
     fans: Vec<Fan>,
-    /// When the temperature or fan meter last looked for its sensor without finding it
+    /// GPU: the file with its time asleep, found at the first sample.
+    gpu: Option<PathBuf>,
+    /// When the temperature, fan or GPU meter last looked for its sensor without finding it
     /// (it looks again every [`SENSOR_SEARCH_INTERVAL`], in case its driver loads late).
     searched: Option<Instant>,
     /// Fan, battery: the last reading, and when (see [`SLOW_READ_INTERVAL`]).
@@ -198,6 +206,7 @@ impl Meter {
             ExtraIcon::Battery => (Kind::Battery, None, false),
             ExtraIcon::Temperature => (Kind::Temperature, None, false),
             ExtraIcon::Fan => (Kind::Fan, None, false),
+            ExtraIcon::Gpu => (Kind::Gpu, None, false),
             ExtraIcon::Camera | ExtraIcon::Mic | ExtraIcon::Custom => return None,
         };
         let capacity = width.div_ceil(COLUMN_WIDTH);
@@ -212,6 +221,7 @@ impl Meter {
             battery: None,
             sensor: None,
             fans: Vec::new(),
+            gpu: None,
             searched: None,
             slow: None,
             fahrenheit: false,
@@ -283,6 +293,24 @@ impl Meter {
                     ])
                 })
             }
+            Kind::Gpu => {
+                if self.gpu.is_none() && self.search_due(now) {
+                    self.gpu = find_gpu();
+                    self.note_search(now, self.gpu.is_none(), "GPU", "i915");
+                }
+                self.gpu
+                    .as_deref()
+                    .and_then(read_counter)
+                    .and_then(|asleep| {
+                        let counters = Counters {
+                            first: asleep,
+                            ..Counters::default()
+                        };
+                        let (then, previous) = self.previous.replace((now, counters))?;
+                        let busy = busy(previous.first, asleep, now.duration_since(then))?;
+                        Some([busy, 0.0])
+                    })
+            }
             Kind::Battery => {
                 self.battery = read_battery();
                 self.battery.map(|battery| [battery.level, 0.0])
@@ -324,8 +352,8 @@ impl Meter {
         self.rescale();
     }
 
-    /// Adds a sample in the meter's own units, as reading the hardware would: CPU and memory
-    /// as fractions (user, system; used, cache), disk and network in bytes per second (read
+    /// Adds a sample in the meter's own units, as reading the hardware would: CPU, memory
+    /// and GPU as fractions (user, system; used, cache; busy, 0), disk and network in bytes per second (read
     /// or received, then written or sent), fans in rpm (first, second), battery as its charge
     /// (0 to 1, then 0), temperature with [`Meter::push_celsius`]. For pictures and the page.
     pub fn push_sample(&mut self, sample: [f64; 2]) {
@@ -393,7 +421,12 @@ impl Meter {
 
     fn rescale(&mut self) {
         let floor = match self.kind {
-            Kind::Cpu | Kind::Memory | Kind::Battery | Kind::Temperature | Kind::Fan => return,
+            Kind::Cpu
+            | Kind::Memory
+            | Kind::Battery
+            | Kind::Temperature
+            | Kind::Fan
+            | Kind::Gpu => return,
             Kind::Disk => DISK_FLOOR,
             Kind::Network => NETWORK_FLOOR,
         };
@@ -539,7 +572,7 @@ impl Meter {
         self.tint = tint;
     }
 
-    /// The value right of the icon: one line for CPU and memory (percent of the whole), two
+    /// The value right of the icon: one line for CPU, GPU and memory (percent of the whole), two
     /// for rates (sent or written above, received or read below, in their graph colours),
     /// and for the battery its charge, over the time to empty or full when known.
     #[allow(clippy::cast_precision_loss)]
@@ -560,7 +593,7 @@ impl Meter {
         let right = width.saturating_sub(VALUE_RIGHT_MARGIN);
         let lines = match self.kind {
             Kind::Cpu => vec![(format_percent(mean(0) + mean(1)), WHITE)],
-            Kind::Memory => vec![(format_percent(mean(0)), WHITE)],
+            Kind::Memory | Kind::Gpu => vec![(format_percent(mean(0)), WHITE)],
             Kind::Fan => {
                 let Palette([_, lower, upper]) = self.palette();
                 let mut lines = vec![(format_rpm(mean(0)), upper)];
@@ -733,6 +766,34 @@ fn find_fans() -> Vec<Fan> {
             .collect();
     }
     Vec::new()
+}
+
+/// The file with an Intel GPU's time asleep, of the first card that has one (the Touch Bar
+/// is a card too, and doesn't).
+pub(crate) fn find_gpu() -> Option<PathBuf> {
+    let mut cards: Vec<PathBuf> = fs::read_dir("/sys/class/drm")
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    cards.sort();
+    cards
+        .iter()
+        .flat_map(|card| GPU_SLEEP.map(|file| card.join(file)))
+        .find(|file| read_counter(file).is_some())
+}
+
+/// The part of `elapsed` that a GPU was awake, from its time asleep (ms) before and after;
+/// None if that started again from 0.
+#[allow(clippy::cast_precision_loss)]
+fn busy(before: u64, after: u64, elapsed: Duration) -> Option<f64> {
+    let asleep = after.checked_sub(before)? as f64 / 1000.0;
+    Some((1.0 - asleep / elapsed.as_secs_f64().max(1e-3)).clamp(0.0, 1.0))
+}
+
+/// A whole number from a sysfs file.
+fn read_counter(path: &Path) -> Option<u64> {
+    fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
 /// A number from a sysfs file.
@@ -1096,6 +1157,18 @@ mod tests {
             field("POWER_SUPPLY_CAPACITY_LEVEL=Normal\n", "CAPACITY"),
             None
         );
+    }
+
+    #[test]
+    fn gpu_is_busy_when_not_asleep() {
+        let quarter = Duration::from_millis(250);
+        let near = |busy: Option<f64>, wanted: f64| (busy.unwrap() - wanted).abs() < 1e-9;
+        assert!(near(busy(1000, 1250, quarter), 0.0));
+        assert!(near(busy(1000, 1200, quarter), 0.2));
+        assert!(near(busy(1000, 1000, quarter), 1.0));
+        // A little more sleep than time passed (the two clocks differ), and a reset.
+        assert!(near(busy(1000, 1252, quarter), 0.0));
+        assert_eq!(busy(1000, 10, quarter), None);
     }
 
     #[test]

@@ -41,6 +41,7 @@ pub(crate) enum Symbol {
     },
     Thermometer,
     Fan,
+    GraphicsCard,
     /// A custom button before its face has anything to show: lines of text.
     Lines,
 }
@@ -108,6 +109,7 @@ const ARROWS_SIZE: (f64, f64) = (28.0, 28.0);
 const BATTERY_SIZE: (f64, f64) = (52.0, 22.0);
 const THERMOMETER_SIZE: (f64, f64) = (24.0, 30.0);
 const FAN_SIZE: (f64, f64) = (30.0, 30.0);
+const GRAPHICS_CARD_SIZE: (f64, f64) = (40.0, 28.0);
 const LINES_SIZE: (f64, f64) = (30.0, 24.0);
 
 pub(crate) fn draw_rounded_plate(
@@ -293,6 +295,16 @@ pub(crate) fn draw_symbol_with_halo(
             return draw_shape(frame, bounds, symbol, BATTERY_SIZE, color, shape);
         }
         Symbol::Fan => return draw_shape(frame, bounds, symbol, FAN_SIZE, color, fan),
+        Symbol::GraphicsCard => {
+            return draw_shape(
+                frame,
+                bounds,
+                symbol,
+                GRAPHICS_CARD_SIZE,
+                color,
+                graphics_card,
+            );
+        }
         Symbol::Lines => return draw_shape(frame, bounds, symbol, LINES_SIZE, color, lines),
         Symbol::Thermometer => {
             return draw_shape(frame, bounds, symbol, THERMOMETER_SIZE, color, thermometer);
@@ -552,6 +564,22 @@ fn fan(x: f64, y: f64) -> bool {
         let offset = (angle - centre).rem_euclid(TAU);
         offset.min(TAU - offset) <= half_width
     })
+}
+
+/// Graphics card (40x28): a bracket, a board with a fan and two vents cut out, and contacts below.
+fn graphics_card(x: f64, y: f64) -> bool {
+    let bracket = in_rounded_rect(x, y, (0.0, 0.0, 3.0, 28.0), 1.0);
+    let board = in_rounded_rect(x, y, (4.5, 3.0, 40.0, 22.0), 2.5);
+    let (dx, dy) = (x - 29.0, y - 12.5);
+    let opening = dx.hypot(dy) <= 7.2;
+    // The fan symbol, at the size of the opening.
+    let blades = opening && fan(dx.mul_add(2.3, 15.0), dy.mul_add(2.3, 15.0));
+    let vent = [8.0, 14.0]
+        .iter()
+        .any(|&left| in_rounded_rect(x, y, (left, 7.0, left + 3.0, 18.0), 1.0));
+    let contacts =
+        (23.5..=27.0).contains(&y) && (8.0..=24.0).contains(&x) && (x - 8.0).rem_euclid(3.0) <= 1.8;
+    bracket || (board && !opening && !vent) || blades || contacts
 }
 
 /// Thermometer (24x30): a hollow tube, half filled, over a solid bulb, with ticks.

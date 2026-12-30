@@ -158,12 +158,13 @@
 #   icon    = camera | mic | vpn  (toggles, left after Esc, in this order; each has an on
 #             and an off look; lit, the camera shows its picture, the mic a spectrum and the
 #             vpn a traffic graph with its rates)
-#           | cpu | mem | disk | net | battery | temp | fan  (meters, at the right end: a
+#           | cpu | mem | disk | net | battery | temp | fan | gpu  (meters, at the right end: a
 #             live graph and value; the battery fills to its charge, its icon shows quarters
 #             and a bolt while on power, green on power, amber at 20% and red at 10%, with
 #             the time to empty or full; temp is the CPU package in °C or °F, red within 20 °C of
 #             critical; fan is the first two fans' rpm, as lines on one scale from just
-#             under the lowest fan minimum to the highest maximum)
+#             under the lowest fan minimum to the highest maximum; gpu is how much of the
+#             time Intel graphics are awake)
 #           | custom  (your own values as text and bars, at the right end: see "Custom
 #             buttons" below)
 #   command = run with `sh -c` when tapped (optional for meters and custom buttons, which are

@@ -145,6 +145,7 @@ fn sample(icon: ExtraIcon, step: u32) -> [f64; 2] {
             2_000.0 + 700.0 * wave(23.0, 3.6).powi(2),
         ],
         ExtraIcon::Battery => [BATTERY_LEVEL, 0.0],
+        ExtraIcon::Gpu => [0.06 + 0.4 * wave(12.0, 1.0).powi(3), 0.0],
         ExtraIcon::Disk => [
             2.0e6 * wave(13.0, 2.0).powi(6) * 30.0,
             1.0e6 * wave(7.0, 0.5).powi(8) * 20.0,

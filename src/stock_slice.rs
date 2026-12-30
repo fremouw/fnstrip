@@ -82,13 +82,16 @@ pub enum ExtraIcon {
     Temperature,
     /// Fan speeds (the first two fans).
     Fan,
+    /// How busy the graphics chip is (Intel).
+    Gpu,
     /// Text and bars from a file or command, laid out in the config (see `custom`).
     Custom,
 }
 
 impl ExtraIcon {
-    pub const NAMES: [&str; 11] = [
-        "camera", "mic", "vpn", "cpu", "mem", "disk", "net", "battery", "temp", "fan", "custom",
+    pub const NAMES: [&str; 12] = [
+        "camera", "mic", "vpn", "cpu", "mem", "disk", "net", "battery", "temp", "fan", "gpu",
+        "custom",
     ];
 
     #[must_use]
@@ -104,6 +107,7 @@ impl ExtraIcon {
             "battery" => Self::Battery,
             "temp" => Self::Temperature,
             "fan" => Self::Fan,
+            "gpu" => Self::Gpu,
             "custom" => Self::Custom,
             _ => return None,
         })
@@ -121,6 +125,7 @@ impl ExtraIcon {
                 | Self::Battery
                 | Self::Temperature
                 | Self::Fan
+                | Self::Gpu
         )
     }
 
@@ -143,6 +148,7 @@ impl ExtraIcon {
             },
             (Self::Temperature, _) => Symbol::Thermometer,
             (Self::Fan, _) => Symbol::Fan,
+            (Self::Gpu, _) => Symbol::GraphicsCard,
             (Self::Custom, _) => Symbol::Lines,
         }
     }
