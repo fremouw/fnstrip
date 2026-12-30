@@ -204,8 +204,10 @@ prompt cancels a session while the screen is unlocked. While it's locked, a tap 
 
 ## Holding Esc doesn't work
 
-T1Bridge can only tap Esc, not hold it down ([issue 71](https://github.com/standardagents/t1bridge/issues/71)), so
-apps that ask you to hold Esc don't see it held. No renderer can change that.
+T1Bridge up to 0.1.12 can only tap Esc and the F-keys, not hold them down
+([issue 71](https://github.com/standardagents/t1bridge/issues/71)), so apps that ask you to hold Esc don't see it held,
+some games miss it, and shortcuts such as F12+F don't work. With a T1Bridge that has protocol 1.2, they're down for as
+long as your finger is.
 
 A real key can be held, so you could make Caps Lock an Esc key, in your desktop's keyboard settings:
 
