@@ -11,6 +11,14 @@ notes here say so. New features come with new settings, which do nothing until y
 to turn them off. The tests
 load the configs of past releases, to keep it that way.
 
+## [Unreleased]
+
+### Fixed
+
+- **Esc and the F-keys can be held.** They're down from when your finger lands until it lifts, as on a keyboard, so games
+  see them, and so do shortcuts such as F12+F. It needs a T1Bridge with protocol 1.2; with an older one they're tapped as
+  your finger lifts, as before.
+
 ## [0.9.1] - 2026-12-29
 
 Clearer names in the config, and help when a file and your fnstrip aren't the same age. Nothing changes on your bar, and your config keeps working as it is.

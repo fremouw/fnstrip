@@ -18,8 +18,8 @@ use t1_touchbar_hw::digitizer::DisplayDimensions;
 use t1_touchbar_hw::packet::MAX_PACKET_LENGTH;
 use t1_touchbar_hw::wire::{
     self, AncillaryMetadata, ClientMessage, Envelope, ErrorCode, FeatureBits, Hello, HelloAck,
-    InputContact, KeyCode, RegisterBuffer, ServiceMessage, StepDirection as WireStepDirection,
-    SubmitFrame, TapKeys, WireInputFrame,
+    InputContact, KeyCode, RegisterBuffer, ServiceMessage, SetKey,
+    StepDirection as WireStepDirection, SubmitFrame, TapKeys, WireInputFrame,
 };
 
 use crate::about::{AboutButton, AboutPage, Tone};
@@ -31,7 +31,7 @@ use crate::desktop_provider::{DesktopAction, DesktopCapabilities, DesktopProvide
 use crate::dimming::{self, Dimming};
 use crate::extras::{Extras, LiveFaces};
 use crate::framebuffer::Xrgb8888Frame;
-use crate::gesture::{DisplayContact, GestureEngine, GestureSettings};
+use crate::gesture::{ContactId, DisplayContact, GestureEngine, GestureSettings};
 use crate::input_watch::{IdleWatch, InputWatch};
 use crate::intro::Intro;
 use crate::lock::{Facts, LockWatch, SleepWatch};
@@ -502,6 +502,7 @@ fn run_once(
     session.set_menu(config);
     session.media = media.cloned();
     session.max_buffers = ack.max_buffers;
+    session.input.keys.holds = ack.minor >= wire::SET_KEY_MINOR;
     session.lock.clone_from(&watchers.lock);
     session.activity.clone_from(&watchers.activity);
     session.dark_with_screen = config.dark_with_screen;
@@ -565,6 +566,8 @@ fn run_once(
         }
         session.sync_extras_visibility();
         session.submit_if_ready(&connection)?;
+        // Whatever ended a touch above, such as the lock, let its key go.
+        session.send_key_changes(&connection)?;
         if let Some(envelope) = connection.try_receive_service(Some(dimensions))? {
             session.handle_with_provider(envelope, &connection, provider)?;
         } else if session.intro.is_some() {
@@ -1236,6 +1239,7 @@ impl RendererSession {
                     return Err(BuiltinRendererError::Protocol);
                 }
                 let outcome = self.observe_input(frame)?;
+                self.send_key_changes(connection)?;
                 self.dirty |= outcome.redraw;
                 if outcome.blocked {
                     self.shake();
@@ -1954,6 +1958,29 @@ impl RendererSession {
                 message: ClientMessage::TapKeys(TapKeys {
                     keys: keys.to_vec(),
                 }),
+            };
+            if let Err(error) = connection.send_request(&message, Some(self.dimensions), None) {
+                self.pending.remove(&request_id);
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// Tells the service which keys the fingers on the bar now hold down.
+    fn send_key_changes(
+        &mut self,
+        connection: &HardwareConnection,
+    ) -> Result<(), BuiltinRendererError> {
+        for change in std::mem::take(&mut self.input.keys.changes) {
+            if crate::record::active() {
+                let way = if change.pressed { "down" } else { "up" };
+                crate::record::event(&format!("key {:?} {way}", change.key));
+            }
+            let request_id = self.allocate_request(PendingRequest::TapKeys)?;
+            let message = Envelope {
+                request_id,
+                message: ClientMessage::SetKey(change),
             };
             if let Err(error) = connection.send_request(&message, Some(self.dimensions), None) {
                 self.pending.remove(&request_id);
@@ -3307,6 +3334,60 @@ struct InputOutcome {
     blocked: bool,
 }
 
+/// Esc and the F-keys under a finger: down from when it lands until it lifts, wherever it moves
+/// and whichever row shows by then, as on a keyboard.
+#[derive(Debug, Default)]
+struct FingerKeys {
+    /// The service can hold a key down (`T1Bridge`, from protocol 1.2). If not, keys are tapped as the
+    /// finger lifts.
+    holds: bool,
+    down: Vec<(ContactId, StockAction, KeyCode)>,
+    /// What the service hasn't been told yet.
+    changes: Vec<SetKey>,
+}
+
+impl FingerKeys {
+    fn land(&mut self, finger: ContactId, action: StockAction) {
+        let Some(key) = action_key(action).filter(|_| self.holds) else {
+            return;
+        };
+        if !self.is_down(key) {
+            self.changes.push(SetKey { key, pressed: true });
+        }
+        self.down.push((finger, action, key));
+    }
+
+    /// What a finger holds down.
+    fn under(&self, finger: ContactId) -> Option<StockAction> {
+        self.down
+            .iter()
+            .find(|(id, ..)| *id == finger)
+            .map(|(_, action, _)| *action)
+    }
+
+    /// Lets go of the keys whose finger isn't on the bar any more.
+    fn keep(&mut self, touches: &[DisplayContact]) {
+        let (kept, lifted): (Vec<_>, Vec<_>) = std::mem::take(&mut self.down)
+            .into_iter()
+            .partition(|(id, ..)| touches.iter().any(|contact| contact.id() == *id));
+        self.down = kept;
+        for (.., key) in lifted {
+            // Another finger may be on the same key.
+            let change = SetKey {
+                key,
+                pressed: false,
+            };
+            if !self.is_down(key) && self.changes.last() != Some(&change) {
+                self.changes.push(change);
+            }
+        }
+    }
+
+    fn is_down(&self, key: KeyCode) -> bool {
+        self.down.iter().any(|(.., down)| *down == key)
+    }
+}
+
 struct InputInterpreter {
     stock: StockBar,
     touch_id: TouchIdOverlay,
@@ -3318,6 +3399,7 @@ struct InputInterpreter {
     repeat: Option<RepeatState>,
     suppress_tap: Option<StockAction>,
     slider: Option<SliderTouch>,
+    keys: FingerKeys,
     /// Only the locked bar shows (and the F-keys while Fn is held).
     locked: bool,
 }
@@ -3357,6 +3439,7 @@ impl InputInterpreter {
             repeat: None,
             suppress_tap: None,
             slider: None,
+            keys: FingerKeys::default(),
             locked: false,
         })
     }
@@ -3551,7 +3634,11 @@ impl InputInterpreter {
         let pressed = contacts
             .first()
             .filter(|contact| !self.prompt_covers(**contact, overlay_state))
-            .and_then(|contact| self.stock.action_at(*contact, layer));
+            .and_then(|contact| {
+                self.keys
+                    .under(contact.id())
+                    .or_else(|| self.stock.action_at(*contact, layer))
+            });
         redraw |= self.pressed != pressed;
         if self.pressed != pressed {
             if pressed.is_none()
@@ -3603,9 +3690,15 @@ impl InputInterpreter {
                 blocked |= layer == Layer::Locked
                     && !self.prompt_covers(contact, overlay_state)
                     && self.stock.action_at(contact, Layer::Locked).is_none();
+                if !self.prompt_covers(contact, overlay_state)
+                    && let Some(action) = self.stock.action_at(contact, layer)
+                {
+                    self.keys.land(contact.id(), action);
+                }
             }
             if let crate::gesture::Gesture::Tap(contact) = gesture
-                && self.prompt_covers(contact, overlay_state)
+                && (self.prompt_covers(contact, overlay_state)
+                    || self.keys.under(contact.id()).is_some())
             {
                 continue;
             }
@@ -3620,6 +3713,7 @@ impl InputInterpreter {
                 actions.push(action);
             }
         }
+        self.keys.keep(&contacts);
         Ok(InputOutcome {
             redraw,
             actions,
@@ -3658,6 +3752,7 @@ impl InputInterpreter {
         self.slider = None;
         self.wait_for_touch_release |= !self.gestures.is_idle();
         self.gestures.cancel_all();
+        self.keys.keep(&[]);
         self.pressed = None;
         self.cancel_repeat();
     }
@@ -3849,6 +3944,7 @@ mod tests {
     use crate::config::{RowConfig, RowSettings};
 
     mod display_power;
+    mod held_keys;
     mod locked;
 
     fn dimensions() -> DisplayDimensions {
