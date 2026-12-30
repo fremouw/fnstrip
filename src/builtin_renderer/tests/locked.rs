@@ -171,10 +171,17 @@ fn locked_only_esc_and_the_sliders_work() {
         "{actions:?}"
     );
     assert!(!bar.ran());
-    assert!(matches!(
-        bar.tap(VOLUME)[..],
-        [StockAction::SetLevel(SliderKind::Volume, _)]
-    ));
+    // The volume moves from where it was, once the finger drags.
+    bar.session.levels.volume = Some(50);
+    assert!(bar.tap(VOLUME).is_empty());
+    bar.input(false, Some(VOLUME));
+    bar.input(false, Some(VOLUME + 20));
+    assert_eq!(
+        bar.input(false, Some(VOLUME + 76)),
+        [StockAction::SetLevel(SliderKind::Volume, 60)]
+    );
+    bar.input(false, None);
+    assert_eq!(bar.session.levels.volume, Some(60));
     assert_eq!(bar.tap(ESC), [StockAction::Escape]);
     assert_eq!(bar.session.shaken_at, None);
 

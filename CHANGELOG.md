@@ -13,6 +13,11 @@ load the configs of past releases, to keep it that way.
 
 ## [Unreleased]
 
+### Changed
+
+- **The volume slider moves from the current volume.** Touching it changes nothing; drag right for louder and left for softer,
+  from anywhere on it. Before, the volume jumped to where your finger landed. The brightness and keyboard light sliders work as before.
+
 ### Fixed
 
 - **Esc and the F-keys can be held.** They're down from when your finger lands until it lifts, as on a keyboard, so games

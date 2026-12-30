@@ -676,11 +676,25 @@
   let touch = null;
 
   function setLevel(p, x) {
-    const level = Math.round(Math.min(100, Math.max(0, ((x - p.x) / p.w) * 100)));
+    setPercent(p, ((x - p.x) / p.w) * 100);
+  }
+
+  function setPercent(p, percent) {
+    const level = Math.round(Math.min(100, Math.max(0, percent)));
     if (level !== state.levels[p.id]) {
       state.levels[p.id] = level;
       applyLevels();
     }
+  }
+
+  // The volume moves as far as the finger does, from where it was, once it drags.
+  function slideVolume(p, x) {
+    if (!touch.moved) return;
+    if (touch.slideX !== null) {
+      touch.volume = Math.min(100, Math.max(0, touch.volume + ((x - touch.slideX) / p.w) * 100));
+      setPercent(p, touch.volume);
+    }
+    touch.slideX = x;
   }
 
   display.addEventListener('pointerdown', (event) => {
@@ -721,9 +735,9 @@
     sim.busy += 0.4;
     // The speaker and keyboard icons are buttons: mute, and backlight off/on.
     const iconTap = (p.id === 'volume' || p.id === 'keyboard') && x < p.x + SLIDER_ICON;
-    touch = { plate: p, startX: x, moved: false, muteTap: iconTap };
+    touch = { plate: p, startX: x, moved: false, muteTap: iconTap, slideX: null, volume: state.levels.volume };
     state.pressed = p.slider ? null : p.id;
-    if (p.slider && !touch.muteTap) setLevel(p, x);
+    if (p.slider && !touch.muteTap && p.id !== 'volume') setLevel(p, x);
   });
 
   display.addEventListener('pointermove', (event) => {
@@ -755,7 +769,8 @@
     sim.busy += 0.05;
     const p = touch.plate;
     if (Math.abs(x - touch.startX) > 12) touch.moved = true;
-    if (p.slider && (!touch.muteTap || touch.moved)) setLevel(p, Math.min(Math.max(x, p.x), p.x + p.w));
+    if (p.id === 'volume') slideVolume(p, x);
+    else if (p.slider && (!touch.muteTap || touch.moved)) setLevel(p, Math.min(Math.max(x, p.x), p.x + p.w));
     if (!p.slider) state.pressed = x >= p.x && x < p.x + p.w ? p.id : null;
   });
 

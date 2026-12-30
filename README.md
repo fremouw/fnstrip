@@ -29,7 +29,8 @@ see [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) from the Asahi Linux proj
 ## What it does
 
 - **Controls row:** Esc, sliders for display brightness, keyboard backlight and volume that
-  show the current level and follow your finger, and media buttons. Tap the speaker icon to
+  show the current level and follow your finger, and media buttons. The volume moves from where it was,
+  so touching its slider doesn't make it jump. Tap the speaker icon to
   mute, or the keyboard icon to turn the backlight off (and back on to its level). Volume and
   media need a desktop provider (below). Prefer − and + buttons? Each slider can be those instead, with
   `display_brightness`, `keyboard_brightness` or `volume = "buttons"`.
